@@ -183,6 +183,18 @@ func resourceDynamicGroupCreate(ctx context.Context, d *schema.ResourceData, met
 
 	d.SetId(groupResponse.Name)
 
+	// Right after the create, Cloud Identity can answer a Get of the new group
+	// with 403 "Permission denied for group resource ... (or it may not
+	// exist)" instead of 404. Wait until the group can be read, so the read
+	// below does not fail and leave a group that was created tainted.
+	err = retryOnCodes(ctx, func() error {
+		_, e := groupsService.Get(d.Id()).Do()
+		return e
+	}, 403, 404)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
 	aliases := listOfInterfacestoStrings(d.Get("aliases").([]interface{}))
 	if len(aliases) > 0 {
 		aliasesService, diags := getDynamicGroupAliasService(client)

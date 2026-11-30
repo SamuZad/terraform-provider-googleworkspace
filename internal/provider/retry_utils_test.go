@@ -123,3 +123,54 @@ func TestIsNotConsistent_other(t *testing.T) {
 		t.Errorf("404 error detected as inconsistency error")
 	}
 }
+
+func TestRetryOnCodes_recoversAfter403s(t *testing.T) {
+	stubNotFoundBackoff(t, []time.Duration{0, 0, 0, 0, 0})
+
+	calls := 0
+	err := retryOnCodes(context.Background(), func() error {
+		calls++
+		if calls <= 2 {
+			return &googleapi.Error{Code: 403, Body: "Permission denied for group resource (or it may not exist)"}
+		}
+		return nil
+	}, 403, 404)
+	if err != nil {
+		t.Errorf("expected no error, got: %v", err)
+	}
+	if calls != 3 {
+		t.Errorf("expected 3 calls, got %d", calls)
+	}
+}
+
+func TestRetryOnCodes_unlistedCodeNotRetried(t *testing.T) {
+	stubNotFoundBackoff(t, []time.Duration{0, 0, 0, 0, 0})
+
+	calls := 0
+	err := retryOnCodes(context.Background(), func() error {
+		calls++
+		return &googleapi.Error{Code: 400, Body: "bad request"}
+	}, 403, 404)
+	if !isApiErrorWithCode(err, 400) {
+		t.Errorf("expected the 400 error, got: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("expected 1 call, got %d", calls)
+	}
+}
+
+func TestRetryOnCodes_exhaustsRetriesOnPersistent403(t *testing.T) {
+	stubNotFoundBackoff(t, []time.Duration{0, 0, 0, 0, 0})
+
+	calls := 0
+	err := retryOnCodes(context.Background(), func() error {
+		calls++
+		return &googleapi.Error{Code: 403, Body: "forbidden"}
+	}, 403, 404)
+	if !isApiErrorWithCode(err, 403) {
+		t.Errorf("expected 403 error after exhausting retries, got: %v", err)
+	}
+	if calls != 6 {
+		t.Errorf("expected 6 calls (1 + 5 retries), got %d", calls)
+	}
+}
