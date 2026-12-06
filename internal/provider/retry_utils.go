@@ -32,9 +32,15 @@ var notFoundBackoff = []time.Duration{1, 2, 3, 5, 8}
 
 // retryNotFound retries f on 404 with fibonacci backoff to absorb eventual-consistency 404s, or weird google api errors
 func retryNotFound(ctx context.Context, f func() error) error {
+	return retryOnCodes(ctx, f, 404)
+}
+
+// retryOnCodes retries f with the same backoff as retryNotFound while it
+// fails with one of the given HTTP status codes.
+func retryOnCodes(ctx context.Context, f func() error, codes ...int) error {
 	err := f()
 	for _, backoff := range notFoundBackoff {
-		if !isApiErrorWithCode(err, 404) {
+		if !isApiErrorWithAnyCode(err, codes) {
 			return err
 		}
 		select {
@@ -79,4 +85,13 @@ func isRetryableError(topErr error, customPredicates ...RetryErrorPredicateFunc)
 		}
 	})
 	return isRetryable
+}
+
+func isApiErrorWithAnyCode(err error, codes []int) bool {
+	for _, code := range codes {
+		if isApiErrorWithCode(err, code) {
+			return true
+		}
+	}
+	return false
 }
